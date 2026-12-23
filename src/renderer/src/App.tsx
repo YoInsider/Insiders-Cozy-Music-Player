@@ -37,8 +37,17 @@ function formatSpotifyError(err: unknown): string {
     if (err.reason === 'NO_ACTIVE_DEVICE' || err.status === 404) {
       return 'Abra o Spotify no PC ou celular e dê play em algo para ativar o áudio.'
     }
-    if (err.reason === 'PREMIUM_REQUIRED' || err.status === 403) {
+    if (err.reason === 'PREMIUM_REQUIRED') {
       return 'O Spotify exige conta Premium para controlar a reprodução.'
+    }
+    if (err.status === 403) {
+      if (/not registered|dashboard|user may not/i.test(err.message)) {
+        return 'Conta não liberada no User Management do Spotify Dashboard (verifique o e-mail exato).'
+      }
+      if (/restriction/i.test(err.message)) {
+        return 'O Spotify não permitiu essa ação agora neste dispositivo.'
+      }
+      return `Acesso negado pelo Spotify (403): ${err.message}`
     }
     return `Spotify (${err.status}): ${err.message}`
   }
@@ -173,15 +182,18 @@ export default function App(): React.JSX.Element {
     async (initialToken: string) => {
       try {
         setPlayerBanner('Carregando sua biblioteca do Spotify...')
-        const [profile, liked, userPlaylists] = await Promise.all([
-          getCurrentUser(initialToken),
+        const profile = await getCurrentUser(initialToken)
+        setSpotifyUser(profile)
+
+        const [likedRes, playlistsRes] = await Promise.allSettled([
           getLikedTracks(initialToken),
           getUserPlaylists(initialToken)
         ])
 
-        setSpotifyUser(profile)
+        const mergedPlaylists: Playlist[] = []
+        if (likedRes.status === 'fulfilled') mergedPlaylists.push(likedRes.value)
+        if (playlistsRes.status === 'fulfilled') mergedPlaylists.push(...playlistsRes.value)
 
-        const mergedPlaylists = [liked, ...userPlaylists]
         if (mergedPlaylists.length > 0) {
           setPlaylists(mergedPlaylists)
           setOpenedPlaylistId(null)
@@ -194,6 +206,7 @@ export default function App(): React.JSX.Element {
 
         await syncSpotifyState(true)
       } catch (err) {
+        console.error('[Spotify init error]', err)
         const msg = formatSpotifyError(err)
         setLoginStatus(msg)
         setPlayerBanner(msg)

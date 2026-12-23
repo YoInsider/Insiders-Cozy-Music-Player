@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, components } from 'electron'
+import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -13,9 +13,6 @@ const COMPACT_WIDTH = 360
 const EXPANDED_WIDTH = 640
 const WINDOW_HEIGHT = 460
 
-// Permite que o Spotify Web Playback SDK inicie o áudio sem bloqueio de autoplay
-app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
-
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
     width: COMPACT_WIDTH,
@@ -26,7 +23,7 @@ function createWindow(): void {
     backgroundColor: '#00000000',
     show: false,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
+    icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -37,13 +34,6 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
   })
-
-  // Remove assinatura "Electron/..." do User-Agent para o Spotify Web Playback SDK aceitar como Chrome
-  const cleanUserAgent = mainWindow.webContents
-    .getUserAgent()
-    .replace(/\sElectron\/\S+/g, '')
-    .replace(/\sinsiders-music-player\/\S+/g, '')
-  mainWindow.webContents.setUserAgent(cleanUserAgent)
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
@@ -57,12 +47,8 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(async () => {
-  electronApp.setAppUserModelId('com.insiders.musicplayer')
-
-  // Inicializa o Widevine CDM da Castlabs antes de abrir a janela
-  await components.whenReady()
-  console.log('Widevine CDM status:', components.status())
+app.whenReady().then(() => {
+  electronApp.setAppUserModelId('com.insiders.vinylplayer')
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)

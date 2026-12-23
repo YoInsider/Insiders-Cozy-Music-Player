@@ -1,9 +1,9 @@
 {
-  "name": "insiders-music-player",
+  "name": "insiders-vinyl-player",
   "version": "1.0.0",
-  "description": "An Electron application with React and TypeScript",
+  "description": "Cozy pixel-art vinyl music player for Spotify",
   "main": "./out/main/index.js",
-  "author": "example.com",
+  "author": "YoInsider",
   "homepage": "https://electron-vite.org",
   "scripts": {
     "format": "prettier --write .",
@@ -33,7 +33,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "electron": "github:castlabs/electron-releases#v45.5.0+wvcus",
+    "electron": "^45.8.2",
     "electron-builder": "^26.15.3",
     "electron-vite": "^6.0.0",
     "eslint": "^9.39.5",

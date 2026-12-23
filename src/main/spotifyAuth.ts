@@ -4,6 +4,8 @@ import fs from 'fs'
 import http from 'http'
 import path from 'path'
 
+declare const __SPOTIFY_CLIENT_ID__: string
+
 const REDIRECT_URI = 'http://127.0.0.1:8888/callback'
 const CALLBACK_PORT = 8888
 const SCOPES = [
@@ -33,6 +35,9 @@ function getSessionFilePath(): string {
 }
 
 function readEnvClientId(): string {
+  if (typeof __SPOTIFY_CLIENT_ID__ === 'string' && __SPOTIFY_CLIENT_ID__.trim()) {
+    return __SPOTIFY_CLIENT_ID__.trim()
+  }
   if (process.env['VITE_SPOTIFY_CLIENT_ID']) return process.env['VITE_SPOTIFY_CLIENT_ID'].trim()
   if (process.env['SPOTIFY_CLIENT_ID']) return process.env['SPOTIFY_CLIENT_ID'].trim()
 
@@ -251,6 +256,7 @@ export async function startSpotifyLogin(
   authUrl.searchParams.set('code_challenge_method', 'S256')
   authUrl.searchParams.set('code_challenge', challenge)
   authUrl.searchParams.set('state', state)
+  authUrl.searchParams.set('show_dialog', 'true')
 
   return new Promise<string>((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
