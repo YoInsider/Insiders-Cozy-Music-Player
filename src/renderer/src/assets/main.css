@@ -1,0 +1,145 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-pixel: 'Press Start 2P', monospace;
+  --font-retro: 'VT323', monospace;
+
+  --color-ink: #1b0f08;
+  --color-wood-900: #311c0f;
+  --color-wood-800: #362011;
+  --color-wood-700: #4e311d;
+  --color-wood-600: #6c4529;
+  --color-wood-500: #7b5133;
+  --color-wood-400: #94633e;
+
+  --color-cream-100: #f5e6c8;
+  --color-cream-300: #d8be98;
+
+  --color-amber-light: #f6b25e;
+  --color-amber-warm: #d9822b;
+  --color-amber-dark: #9a5214;
+
+  --color-crimson: #c04838;
+}
+
+@layer base {
+  * {
+    image-rendering: pixelated;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    user-select: none;
+    font-family: var(--font-retro);
+    color: var(--color-cream-100);
+  }
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.px-shell {
+  box-shadow:
+    inset 4px 4px 0 var(--color-wood-500),
+    inset -4px -4px 0 var(--color-wood-900);
+}
+
+.px-btn {
+  box-shadow:
+    inset 2px 2px 0 var(--color-wood-400),
+    inset -2px -2px 0 #422816;
+}
+
+.px-btn:active {
+  box-shadow: inset 2px 2px 0 var(--color-wood-900);
+  transform: translateY(1px);
+}
+
+.px-btn-active {
+  box-shadow:
+    inset 2px 2px 0 var(--color-amber-light),
+    inset -2px -2px 0 var(--color-amber-dark);
+}
+
+.px-lcd {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.03) 0px,
+    rgba(255, 255, 255, 0.03) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+  box-shadow:
+    inset 2px 2px 0 #0e0906,
+    inset -2px -2px 0 #36261b;
+}
+
+/* Cozy stepped pixel animations */
+@keyframes eqBounce {
+  0%,
+  100% {
+    height: 4px;
+  }
+  50% {
+    height: 16px;
+  }
+}
+
+.eq-bar {
+  animation: eqBounce 0.65s steps(4, end) infinite;
+}
+.eq-bar-0 {
+  animation-delay: 0s;
+}
+.eq-bar-1 {
+  animation-delay: 0.18s;
+}
+.eq-bar-2 {
+  animation-delay: 0.34s;
+}
+.eq-bar-3 {
+  animation-delay: 0.11s;
+}
+
+@keyframes spinPixel {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-pixel {
+  animation: spinPixel 2.4s steps(8, end) infinite;
+}
+
+/* Retro pixel scrollbar */
+.px-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 6px;
+}
+
+.px-scroll::-webkit-scrollbar-track {
+  background: #23160d;
+  border: 2px solid #1b0f08;
+}
+
+.px-scroll::-webkit-scrollbar-thumb {
+  background: #7b5133;
+  border: 2px solid #1b0f08;
+}
+
+.px-scroll::-webkit-scrollbar-thumb:hover {
+  background: #d9822b;
+}
