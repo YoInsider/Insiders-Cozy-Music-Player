@@ -205,7 +205,7 @@ export function PlaylistDrawer({
 
       {/* Track List */}
       <div className="flex-1 overflow-y-auto px-scroll pr-1 flex flex-col gap-1.5">
-        {isLoading ? (
+        {isLoading && openedPlaylist.tracks.length === 0 ? (
           <div className="flex-1 flex items-center justify-center text-center text-[18px] text-amber-light px-3">
             Carregando vinis...
           </div>
@@ -214,52 +214,59 @@ export function PlaylistDrawer({
             Nenhum vinil encontrado nessa caixa.
           </div>
         ) : (
-          filteredTracks.map((track) => {
-            const isCurrent = track.id === currentTrackId
-            return (
-              <button
-                key={track.id}
-                onClick={() => onSelectTrack(track, openedPlaylist)}
-                className={`w-full text-left p-1.5 border-2 border-ink flex items-center gap-2 cursor-pointer transition-none ${
-                  isCurrent
-                    ? 'bg-[#5c3921] border-amber-warm shadow-[inset_2px_2px_0_#855736]'
-                    : 'bg-[#2c1a0f] hover:bg-[#422817]'
-                }`}
-              >
-                <div
-                  className={`relative shrink-0 border-2 bg-[#1b0f08] ${
-                    isCurrent ? 'border-amber-light' : 'border-ink'
+          <>
+            {isLoading && (
+              <div className="text-center text-[15px] text-amber-light bg-[#22150c] border-2 border-amber-warm/60 py-0.5">
+                Carregando todas as músicas...
+              </div>
+            )}
+            {filteredTracks.map((track, idx) => {
+              const isCurrent = track.id === currentTrackId
+              return (
+                <button
+                  key={`${track.id}-${idx}`}
+                  onClick={() => onSelectTrack(track, openedPlaylist)}
+                  className={`w-full text-left p-1.5 border-2 border-ink flex items-center gap-2 cursor-pointer transition-none ${
+                    isCurrent
+                      ? 'bg-[#5c3921] border-amber-warm shadow-[inset_2px_2px_0_#855736]'
+                      : 'bg-[#2c1a0f] hover:bg-[#422817]'
                   }`}
                 >
-                  <PixelTrackCover track={track} size={32} />
-                  {isCurrent && isPlaying && (
-                    <div className="absolute inset-0 bg-[#1b0f08]/45 flex items-end justify-center gap-[2px] pb-1">
-                      <span className="w-[3px] bg-amber-light eq-bar eq-bar-0" />
-                      <span className="w-[3px] bg-amber-light eq-bar eq-bar-1" />
-                      <span className="w-[3px] bg-amber-light eq-bar eq-bar-2" />
-                    </div>
-                  )}
-                </div>
-
-                <div className="min-w-0 flex-1">
                   <div
-                    className={`text-[18px] leading-none truncate ${
-                      isCurrent ? 'text-amber-light' : 'text-cream-100'
+                    className={`relative shrink-0 border-2 bg-[#1b0f08] ${
+                      isCurrent ? 'border-amber-light' : 'border-ink'
                     }`}
                   >
-                    {track.title}
+                    <PixelTrackCover track={track} size={32} />
+                    {isCurrent && isPlaying && (
+                      <div className="absolute inset-0 bg-[#1b0f08]/45 flex items-end justify-center gap-[2px] pb-1">
+                        <span className="w-[3px] bg-amber-light eq-bar eq-bar-0" />
+                        <span className="w-[3px] bg-amber-light eq-bar eq-bar-1" />
+                        <span className="w-[3px] bg-amber-light eq-bar eq-bar-2" />
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[15px] leading-tight text-cream-300 truncate">
-                    {track.artist}
-                  </div>
-                </div>
 
-                <span className="text-[15px] text-cream-300/80 tabular-nums shrink-0">
-                  {formatDuration(track.durationMs)}
-                </span>
-              </button>
-            )
-          })
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`text-[18px] leading-none truncate ${
+                        isCurrent ? 'text-amber-light' : 'text-cream-100'
+                      }`}
+                    >
+                      {track.title}
+                    </div>
+                    <div className="text-[15px] leading-tight text-cream-300 truncate">
+                      {track.artist}
+                    </div>
+                  </div>
+
+                  <span className="text-[15px] text-cream-300/80 tabular-nums shrink-0">
+                    {formatDuration(track.durationMs)}
+                  </span>
+                </button>
+              )
+            })}
+          </>
         )}
       </div>
     </aside>

@@ -112,6 +112,21 @@ export function CrateIcon({ className = 'w-3.5 h-3.5' }: IconProps): React.JSX.E
   )
 }
 
+export function PinIcon({ className = 'w-3 h-3' }: IconProps): React.JSX.Element {
+  return (
+    <svg viewBox="0 0 10 10" shapeRendering="crispEdges" className={className} fill="currentColor">
+      {/* Pixel thumbtack head & neck */}
+      <rect x="3" y="1" width="4" height="2" />
+      <rect x="4" y="3" width="2" height="2" />
+      {/* Wide rim */}
+      <rect x="2" y="5" width="6" height="2" />
+      {/* Needle tip */}
+      <rect x="4" y="7" width="2" height="1" />
+      <rect x="4" y="8" width="1" height="2" />
+    </svg>
+  )
+}
+
 export function MiniVinyl({
   vinylColor,
   labelBg,

@@ -63,6 +63,14 @@ app.whenReady().then(() => {
     BrowserWindow.fromWebContents(event.sender)?.close()
   })
 
+  ipcMain.handle('window:toggle-pin', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) return false
+    const next = !win.isAlwaysOnTop()
+    win.setAlwaysOnTop(next)
+    return next
+  })
+
   ipcMain.on('window:set-expanded', (event, expanded: boolean) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return

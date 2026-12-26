@@ -79,7 +79,8 @@ async function spotifyFetch<T>(
   token: string,
   init?: RequestInit
 ): Promise<T | null> {
-  const res = await fetch(`${API_BASE}${endpoint}`, {
+  const url = endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint}`
+  const res = await fetch(url, {
     ...init,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -166,15 +167,33 @@ export async function getCurrentUser(token: string): Promise<SpotifyUserProfile>
   }
 }
 
-export async function getLikedTracks(token: string): Promise<Playlist> {
-  const data = await spotifyFetch<{
+export async function getLikedTracks(
+  token: string,
+  options?: { allPages?: boolean }
+): Promise<Playlist> {
+  type LikedPage = {
     total: number
+    next: string | null
     items: Array<{ track: SpotifyApiTrack | null }>
-  }>('/me/tracks?limit=50', token)
+  }
 
-  const tracks = (data?.items ?? [])
-    .map((item) => (item.track ? mapSpotifyTrack(item.track) : null))
-    .filter((t): t is Track => t !== null)
+  const allTracks: Track[] = []
+  let nextUrl: string | null = '/me/tracks?limit=50'
+  let total = 0
+  let pageCount = 0
+  const maxPages = options?.allPages ? 40 : 1
+
+  while (nextUrl && pageCount < maxPages) {
+    const page: LikedPage | null = await spotifyFetch<LikedPage>(nextUrl, token)
+    if (!page) break
+    total = page.total ?? total
+    for (const item of page.items ?? []) {
+      const mapped = item.track ? mapSpotifyTrack(item.track) : null
+      if (mapped) allTracks.push(mapped)
+    }
+    nextUrl = page.next
+    pageCount++
+  }
 
   return {
     id: 'liked-songs',
@@ -182,60 +201,94 @@ export async function getLikedTracks(token: string): Promise<Playlist> {
     description: 'Suas músicas curtidas no Spotify',
     badgeColor: '#1db954',
     coverPattern: 'heart',
-    tracks,
-    totalTracks: data?.total ?? tracks.length,
-    isLoaded: true
+    tracks: allTracks,
+    totalTracks: total || allTracks.length,
+    isLoaded: Boolean(options?.allPages || !nextUrl)
   }
 }
 
 export async function getUserPlaylists(token: string): Promise<Playlist[]> {
-  const data = await spotifyFetch<{
+  type PlaylistsPage = {
+    next: string | null
     items: Array<SpotifyApiPlaylist | null>
-  }>('/me/playlists?limit=30', token)
+  }
 
-  return (data?.items ?? [])
-    .filter((pl): pl is SpotifyApiPlaylist => pl !== null && Boolean(pl.id))
-    .map((pl, index) => {
-      const imgs = pl.images ?? []
-      const coverUrl = imgs[imgs.length - 1]?.url ?? imgs[0]?.url
-      return {
-        id: pl.id,
-        name: pl.name,
-        description: pl.description?.replace(/<[^>]*>/g, '').trim() || 'Playlist do Spotify',
-        badgeColor: BADGE_COLORS[(index + 1) % BADGE_COLORS.length],
-        coverUrl,
-        tracks: [],
-        spotifyUri: pl.uri,
-        totalTracks: pl.items?.total ?? pl.tracks?.total ?? 0,
-        isLoaded: false
-      }
-    })
+  const rawPlaylists: SpotifyApiPlaylist[] = []
+  let nextUrl: string | null = '/me/playlists?limit=50'
+  let pageCount = 0
+
+  while (nextUrl && pageCount < 20) {
+    const page: PlaylistsPage | null = await spotifyFetch<PlaylistsPage>(nextUrl, token)
+    if (!page) break
+    for (const pl of page.items ?? []) {
+      if (pl && pl.id) rawPlaylists.push(pl)
+    }
+    nextUrl = page.next
+    pageCount++
+  }
+
+  return rawPlaylists.map((pl, index) => {
+    const imgs = pl.images ?? []
+    const coverUrl = imgs[imgs.length - 1]?.url ?? imgs[0]?.url
+    return {
+      id: pl.id,
+      name: pl.name,
+      description: pl.description?.replace(/<[^>]*>/g, '').trim() || 'Playlist do Spotify',
+      badgeColor: BADGE_COLORS[(index + 1) % BADGE_COLORS.length],
+      coverUrl,
+      tracks: [],
+      spotifyUri: pl.uri,
+      totalTracks: pl.items?.total ?? pl.tracks?.total ?? 0,
+      isLoaded: false
+    }
+  })
 }
 
 export async function getPlaylistTracks(token: string, playlistId: string): Promise<Track[]> {
   type PlaylistItemsResponse = {
+    next: string | null
     items: Array<{ item?: SpotifyApiTrack | null; track?: SpotifyApiTrack | null }>
   }
 
-  let data: PlaylistItemsResponse | null
-  try {
-    data = await spotifyFetch<PlaylistItemsResponse>(
-      `/playlists/${playlistId}/items?limit=50`,
-      token
-    )
-  } catch {
-    data = await spotifyFetch<PlaylistItemsResponse>(
-      `/playlists/${playlistId}/tracks?limit=50`,
-      token
-    )
+  const fetchPage = async (url: string): Promise<PlaylistItemsResponse | null> => {
+    return spotifyFetch<PlaylistItemsResponse>(url, token)
   }
 
-  return (data?.items ?? [])
-    .map((entry) => {
+  let firstPage: PlaylistItemsResponse | null
+  try {
+    firstPage = await fetchPage(`/playlists/${playlistId}/items?limit=100`)
+  } catch {
+    firstPage = await fetchPage(`/playlists/${playlistId}/tracks?limit=100`)
+  }
+
+  const allTracks: Track[] = []
+  let page: PlaylistItemsResponse | null = firstPage
+  let pageCount = 0
+
+  while (page && pageCount < 30) {
+    for (const entry of page.items ?? []) {
       const raw = entry.item ?? entry.track
-      return raw ? mapSpotifyTrack(raw) : null
-    })
-    .filter((t): t is Track => t !== null)
+      const mapped = raw ? mapSpotifyTrack(raw) : null
+      if (mapped) allTracks.push(mapped)
+    }
+    pageCount++
+    page = page.next ? await fetchPage(page.next) : null
+  }
+
+  return allTracks
+}
+
+export async function getNextQueuedTrack(token: string): Promise<Track | null> {
+  try {
+    const data = await spotifyFetch<{ queue?: Array<SpotifyApiTrack | null> }>(
+      '/me/player/queue',
+      token
+    )
+    const first = data?.queue?.[0]
+    return first ? mapSpotifyTrack(first) : null
+  } catch {
+    return null
+  }
 }
 
 export async function getAvailableDevices(token: string): Promise<SpotifyDevice[]> {

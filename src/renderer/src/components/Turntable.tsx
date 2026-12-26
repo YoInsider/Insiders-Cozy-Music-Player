@@ -7,6 +7,7 @@ interface TurntableProps {
   isPlaying: boolean
   progressRatio: number
   onTogglePlay: () => void
+  onNeedleDrop?: () => void
 }
 
 const VIRTUAL_W = 164
@@ -125,11 +126,14 @@ export function Turntable({
   track,
   isPlaying,
   progressRatio,
-  onTogglePlay
+  onTogglePlay,
+  onNeedleDrop
 }: TurntableProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const isPlayingRef = useRef(isPlaying)
   const progressRef = useRef(progressRatio)
+  const onNeedleDropRef = useRef(onNeedleDrop)
+  const waitingNeedleDropRef = useRef(false)
   const displayedTrackRef = useRef<Track>(track)
   const pendingTrackRef = useRef<Track | null>(null)
   const coverDataRef = useRef<ImageData>(createPixelCoverData(track))
@@ -153,12 +157,17 @@ export function Turntable({
     progressRef.current = progressRatio
   }, [progressRatio])
 
+  useEffect(() => {
+    onNeedleDropRef.current = onNeedleDrop
+  }, [onNeedleDrop])
+
   // Trigger cozy vinyl swap animation when track changes
   useEffect(() => {
     if (track.id === displayedTrackRef.current.id) return
 
     pendingTrackRef.current = track
     pendingCoverRef.current = createPixelCoverData(track)
+    waitingNeedleDropRef.current = true
     stateRef.current.swapPhase = 'out'
 
     if (track.coverUrl) {
@@ -241,6 +250,12 @@ export function Turntable({
 
       const targetArm = activePlaying ? 0.42 + progressRef.current * 0.24 : 0.02
       st.armAngle += (targetArm - st.armAngle) * Math.min(1, dt * 8)
+
+      // Notify parent at the exact moment the new vinyl is seated and needle touches the groove
+      if (waitingNeedleDropRef.current && activePlaying && st.armAngle >= 0.3) {
+        waitingNeedleDropRef.current = false
+        onNeedleDropRef.current?.()
+      }
 
       // 3. Update floating pixel notes
       if (activePlaying && st.armAngle > 0.32) {

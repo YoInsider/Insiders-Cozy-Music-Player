@@ -5,10 +5,12 @@ import { Turntable } from './components/Turntable'
 import { PlayerControls } from './components/PlayerControls'
 import { PlaylistDrawer } from './components/PlaylistDrawer'
 import { LoginView } from './components/LoginView'
+import { PinIcon } from './components/PixelIcons'
 import {
   getAvailableDevices,
   getCurrentUser,
   getLikedTracks,
+  getNextQueuedTrack,
   getPlaybackState,
   getPlaylistTracks,
   getUserPlaylists,
@@ -55,6 +57,7 @@ function formatSpotifyError(err: unknown): string {
 }
 
 export default function App(): React.JSX.Element {
+  const [pinned, setPinned] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [showLogin, setShowLogin] = useState(false)
   const [loginStatus, setLoginStatus] = useState<string | null>(null)
@@ -74,6 +77,10 @@ export default function App(): React.JSX.Element {
   const hasActiveSpotifyPlaybackRef = useRef(false)
   const volumeTimerRef = useRef<number | null>(null)
   const syncTimerRef = useRef<number | null>(null)
+  const pendingNeedleActionRef = useRef<(() => Promise<void>) | null>(null)
+  const trackHistoryRef = useRef<Track[]>([])
+  const skipNextHistoryPushRef = useRef(false)
+  const prevTrackRef = useRef<Track | null>(null)
 
   // Library & playback state
   const [playlists, setPlaylists] = useState<Playlist[]>(MOCK_PLAYLISTS)
@@ -108,6 +115,8 @@ export default function App(): React.JSX.Element {
   )
 
   const syncSpotifyState = useCallback(async (force = false): Promise<void> => {
+    // Never interrupt an active vinyl swap waiting for the needle to drop
+    if (pendingNeedleActionRef.current) return
     // Avoid overwriting optimistic UI immediately after user clicks/drags
     if (!force && Date.now() - lastUserActionAtRef.current < 1400) return
 
@@ -194,6 +203,9 @@ export default function App(): React.JSX.Element {
         if (likedRes.status === 'fulfilled') mergedPlaylists.push(likedRes.value)
         if (playlistsRes.status === 'fulfilled') mergedPlaylists.push(...playlistsRes.value)
 
+        trackHistoryRef.current = []
+        skipNextHistoryPushRef.current = true
+
         if (mergedPlaylists.length > 0) {
           setPlaylists(mergedPlaylists)
           setOpenedPlaylistId(null)
@@ -232,6 +244,7 @@ export default function App(): React.JSX.Element {
       active = false
       if (volumeTimerRef.current) window.clearTimeout(volumeTimerRef.current)
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current)
+      pendingNeedleActionRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -262,6 +275,9 @@ export default function App(): React.JSX.Element {
   }
 
   const handleLogout = async (): Promise<void> => {
+    pendingNeedleActionRef.current = null
+    trackHistoryRef.current = []
+    skipNextHistoryPushRef.current = true
     await window.api.spotifyLogout()
     setSpotifyUser(null)
     setActiveDevice(null)
@@ -287,12 +303,19 @@ export default function App(): React.JSX.Element {
     try {
       const token = await window.api.spotifyGetToken()
       if (!token) return
-      const fetchedTracks = await getPlaylistTracks(token, playlistId)
-      setPlaylists((prev) =>
-        prev.map((pl) =>
-          pl.id === playlistId ? { ...pl, tracks: fetchedTracks, isLoaded: true } : pl
+      if (playlistId === 'liked-songs') {
+        const fullLiked = await getLikedTracks(token, { allPages: true })
+        setPlaylists((prev) => prev.map((pl) => (pl.id === 'liked-songs' ? fullLiked : pl)))
+      } else {
+        const fetchedTracks = await getPlaylistTracks(token, playlistId)
+        setPlaylists((prev) =>
+          prev.map((pl) =>
+            pl.id === playlistId
+              ? { ...pl, tracks: fetchedTracks, totalTracks: fetchedTracks.length, isLoaded: true }
+              : pl
+          )
         )
-      )
+      }
     } catch (err) {
       setPlayerBanner(formatSpotifyError(err))
     } finally {
@@ -345,8 +368,25 @@ export default function App(): React.JSX.Element {
     [resolveDeviceId, scheduleSyncSoon]
   )
 
+  const handleNeedleDrop = useCallback(() => {
+    const pending = pendingNeedleActionRef.current
+    if (!pending) return
+    pendingNeedleActionRef.current = null
+    void pending()
+  }, [])
+
+  const pauseCurrentQuietly = useCallback(async () => {
+    const token = await window.api.spotifyGetToken()
+    if (!token) return
+    const devId = await resolveDeviceId(token)
+    await pauseSpotifyPlayback(token, devId).catch(() => {})
+  }, [resolveDeviceId])
+
   const playTrackFromPlaylist = useCallback(
     async (track: Track, playlist: Playlist) => {
+      const isSameVinyl = track.id === currentTrack.id
+      const wasPlaying = isPlaying
+
       setPlayingPlaylistId(playlist.id)
       setCurrentTrack(track)
       setPositionMs(0)
@@ -354,22 +394,47 @@ export default function App(): React.JSX.Element {
 
       if (!isSpotifyMode) return
 
-      await runSpotifyAction(async (token, devId) => {
-        if (playlist.spotifyUri) {
-          await playOnSpotifyDevice(token, devId, {
-            contextUri: playlist.spotifyUri,
-            offsetUri: track.uri
-          })
-        } else {
-          await playOnSpotifyDevice(token, devId, {
-            uris: playlist.tracks.map((t) => t.uri),
-            offsetUri: track.uri
-          })
-        }
-        hasActiveSpotifyPlaybackRef.current = true
-      })
+      const startPlayback = async (): Promise<void> => {
+        await runSpotifyAction(async (token, devId) => {
+          if (playlist.spotifyUri) {
+            await playOnSpotifyDevice(token, devId, {
+              contextUri: playlist.spotifyUri,
+              offsetUri: track.uri
+            })
+          } else {
+            // Spotify limits the URIs array on /me/player/play, so queue up to 100 from the clicked track
+            const idx = Math.max(
+              0,
+              playlist.tracks.findIndex((t) => t.uri === track.uri)
+            )
+            const windowUris = playlist.tracks.slice(idx, idx + 100).map((t) => t.uri)
+            await playOnSpotifyDevice(token, devId, {
+              uris: windowUris.length > 0 ? windowUris : [track.uri],
+              offsetUri: track.uri
+            })
+          }
+          hasActiveSpotifyPlaybackRef.current = true
+        }, 900)
+      }
+
+      if (isSameVinyl) {
+        pendingNeedleActionRef.current = null
+        await startPlayback()
+        return
+      }
+
+      // Lock out stale polls, lift the needle (pause old track), and play new track only when needle drops
+      actionSeqRef.current++
+      lastUserActionAtRef.current = Date.now()
+      lastSeekAtRef.current = Date.now()
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current)
+      pendingNeedleActionRef.current = startPlayback
+
+      if (wasPlaying && hasActiveSpotifyPlaybackRef.current) {
+        void pauseCurrentQuietly()
+      }
     },
-    [isSpotifyMode, runSpotifyAction]
+    [currentTrack.id, isPlaying, isSpotifyMode, pauseCurrentQuietly, runSpotifyAction]
   )
 
   const handleTogglePlay = useCallback(async () => {
@@ -379,6 +444,7 @@ export default function App(): React.JSX.Element {
     }
 
     if (isPlaying) {
+      pendingNeedleActionRef.current = null
       setIsPlaying(false)
       await runSpotifyAction((token, devId) => pauseSpotifyPlayback(token, devId))
     } else if (!hasActiveSpotifyPlaybackRef.current && playingPlaylist) {
@@ -398,7 +464,35 @@ export default function App(): React.JSX.Element {
 
   const handleNext = useCallback(async () => {
     if (isSpotifyMode && hasActiveSpotifyPlaybackRef.current) {
-      await runSpotifyAction((token, devId) => nextSpotifyTrack(token, devId))
+      let nextTrack: Track | null = null
+      const tracks = playingPlaylist?.tracks ?? []
+      const idx = tracks.findIndex((t) => t.uri === currentTrack.uri)
+
+      if (!shuffle && idx !== -1 && tracks.length > 1) {
+        nextTrack = tracks[(idx + 1) % tracks.length]
+      } else {
+        const token = await window.api.spotifyGetToken()
+        if (token) nextTrack = await getNextQueuedTrack(token)
+      }
+
+      if (nextTrack && nextTrack.id !== currentTrack.id) {
+        const wasPlaying = isPlaying
+        setCurrentTrack(nextTrack)
+        setPositionMs(0)
+        setIsPlaying(true)
+        actionSeqRef.current++
+        lastUserActionAtRef.current = Date.now()
+        lastSeekAtRef.current = Date.now()
+        if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current)
+
+        pendingNeedleActionRef.current = async () => {
+          await runSpotifyAction((token, devId) => nextSpotifyTrack(token, devId), 800)
+        }
+        if (wasPlaying) void pauseCurrentQuietly()
+        return
+      }
+
+      await runSpotifyAction((token, devId) => nextSpotifyTrack(token, devId), 450)
       return
     }
 
@@ -417,9 +511,12 @@ export default function App(): React.JSX.Element {
     await playTrackFromPlaylist(tracks[nextIdx], playingPlaylist)
   }, [
     isSpotifyMode,
+    isPlaying,
     playingPlaylist,
     shuffle,
     currentTrack.id,
+    currentTrack.uri,
+    pauseCurrentQuietly,
     playTrackFromPlaylist,
     runSpotifyAction
   ])
@@ -431,7 +528,32 @@ export default function App(): React.JSX.Element {
         setPositionMs(0)
         await runSpotifyAction((token, devId) => seekSpotifyPlayback(token, 0, devId), 2600)
       } else {
-        await runSpotifyAction((token, devId) => previousSpotifyTrack(token, devId))
+        const tracks = playingPlaylist?.tracks ?? []
+        const idx = tracks.findIndex((t) => t.uri === currentTrack.uri)
+        const prevTrack: Track | null =
+          !shuffle && idx !== -1 && tracks.length > 1
+            ? tracks[(idx - 1 + tracks.length) % tracks.length]
+            : (trackHistoryRef.current.pop() ?? null)
+
+        if (prevTrack && prevTrack.id !== currentTrack.id) {
+          const wasPlaying = isPlaying
+          skipNextHistoryPushRef.current = true
+          setCurrentTrack(prevTrack)
+          setPositionMs(0)
+          setIsPlaying(true)
+          actionSeqRef.current++
+          lastUserActionAtRef.current = Date.now()
+          lastSeekAtRef.current = Date.now()
+          if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current)
+
+          pendingNeedleActionRef.current = async () => {
+            await runSpotifyAction((token, devId) => previousSpotifyTrack(token, devId), 800)
+          }
+          if (wasPlaying) void pauseCurrentQuietly()
+          return
+        }
+
+        await runSpotifyAction((token, devId) => previousSpotifyTrack(token, devId), 450)
       }
       return
     }
@@ -447,9 +569,13 @@ export default function App(): React.JSX.Element {
     await playTrackFromPlaylist(tracks[prevIdx], playingPlaylist)
   }, [
     isSpotifyMode,
+    isPlaying,
     positionMs,
     playingPlaylist,
+    shuffle,
     currentTrack.id,
+    currentTrack.uri,
+    pauseCurrentQuietly,
     playTrackFromPlaylist,
     runSpotifyAction
   ])
@@ -505,6 +631,23 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  // Track recently played songs so Previous in Shuffle mode can swap the vinyl before audio plays
+  useEffect(() => {
+    const prev = prevTrackRef.current
+    if (prev && prev.uri !== currentTrack.uri) {
+      if (skipNextHistoryPushRef.current) {
+        skipNextHistoryPushRef.current = false
+      } else if (!prev.uri.startsWith('spotify:track:mock')) {
+        const hist = trackHistoryRef.current
+        if (hist[hist.length - 1]?.uri !== prev.uri) {
+          hist.push(prev)
+          if (hist.length > 30) hist.shift()
+        }
+      }
+    }
+    prevTrackRef.current = currentTrack
+  }, [currentTrack])
+
   // Smooth progress clock (interpolates real Spotify playback OR drives demo mode)
   useEffect(() => {
     if (!isPlaying) return undefined
@@ -556,6 +699,11 @@ export default function App(): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [handleTogglePlay])
 
+  const handleTogglePin = async (): Promise<void> => {
+    const next = await window.api.togglePin()
+    setPinned(next)
+  }
+
   const handleToggleLoginScreen = (): void => {
     setShowLogin((prev) => !prev)
     setLoginStatus(null)
@@ -590,7 +738,7 @@ export default function App(): React.JSX.Element {
           </span>
         </div>
 
-        <div className="no-drag flex gap-1.5 shrink-0">
+        <div className="no-drag flex items-center gap-1 shrink-0">
           <button
             className={`${baseTitleBtn} ${
               showLogin || isSpotifyMode
@@ -605,6 +753,17 @@ export default function App(): React.JSX.Element {
             }
           >
             {spotifyUser ? 'CONTA' : 'SPOTIFY'}
+          </button>
+          <button
+            className={`${baseTitleBtn} flex items-center justify-center px-1.5 py-[3px] ${
+              pinned
+                ? 'px-btn-active bg-amber-warm text-ink'
+                : 'bg-wood-600 text-cream-100 hover:bg-[#805332]'
+            }`}
+            onClick={() => void handleTogglePin()}
+            title={pinned ? 'Desafixar janela' : 'Fixar janela no topo'}
+          >
+            <PinIcon className="w-3 h-3" />
           </button>
           <button
             className={`${baseTitleBtn} bg-wood-600 text-cream-100 hover:bg-[#805332]`}
@@ -642,6 +801,7 @@ export default function App(): React.JSX.Element {
             isPlaying={isPlaying}
             progressRatio={currentTrack.durationMs > 0 ? positionMs / currentTrack.durationMs : 0}
             onTogglePlay={() => void handleTogglePlay()}
+            onNeedleDrop={handleNeedleDrop}
           />
 
           <PlayerControls
